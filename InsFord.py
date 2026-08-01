@@ -13,11 +13,16 @@ class FoldersMod(loader.Module):
         self.client = client
         self.db = db
 
+    async def _get_folders(self):
+        """Получить список папок"""
+        result = await self.client(GetDialogFiltersRequest())
+        return result.filters if hasattr(result, 'filters') else []
+
     @loader.command()
     async def f(self, m):
         """Показать все папки"""
         try:
-            folders = await self.client(GetDialogFiltersRequest())
+            folders = await self._get_folders()
             if not folders:
                 return await m.edit("папки не найдены")
             
@@ -36,7 +41,7 @@ class FoldersMod(loader.Module):
         args = utils.get_args_raw(m)
         
         try:
-            folders = await self.client(GetDialogFiltersRequest())
+            folders = await self._get_folders()
             folder = None
             
             if args:
@@ -102,7 +107,7 @@ class FoldersMod(loader.Module):
             return await m.edit("укажите ID или название папки")
         
         try:
-            folders = await self.client(GetDialogFiltersRequest())
+            folders = await self._get_folders()
             
             try:
                 folder_id = int(args)
@@ -137,7 +142,7 @@ class FoldersMod(loader.Module):
             return await m.edit("укажите ID или название папки")
         
         try:
-            folders = await self.client(GetDialogFiltersRequest())
+            folders = await self._get_folders()
             
             try:
                 folder_id = int(args)
@@ -191,7 +196,7 @@ class FoldersMod(loader.Module):
             return await m.edit("укажите ID или название папки")
         
         try:
-            folders = await self.client(GetDialogFiltersRequest())
+            folders = await self._get_folders()
             
             try:
                 folder_id = int(args)
@@ -247,7 +252,7 @@ class FoldersMod(loader.Module):
         try:
             from telethon.tl.types import DialogFilter
             
-            folders = await self.client(GetDialogFiltersRequest())
+            folders = await self._get_folders()
             new_id = 1
             for f in folders:
                 if f.id >= new_id:
@@ -278,7 +283,7 @@ class FoldersMod(loader.Module):
             return await m.edit("укажите ID или название папки")
         
         try:
-            folders = await self.client(GetDialogFiltersRequest())
+            folders = await self._get_folders()
             
             try:
                 folder_id = int(args)
