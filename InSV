@@ -1,0 +1,302 @@
+# -*- coding: utf-8 -*-
+from telethon import events
+from telethon.tl import types
+import os
+import asyncio
+import subprocess
+import io
+import base64
+import requests
+import telethon
+from PIL import Image, ImageDraw
+from telethon.tl.patched import Message
+from .. import loader, utils
+
+@loader.tds
+class InSV(loader.Module):
+    """Хуета"""
+    strings = {'name': 'InSV'}
+
+    def __init__(self):
+        self.config = loader.ModuleConfig(
+            loader.ConfigValue(
+                "video_url",
+                "https://t.me/sheomad/5",
+                "Ссылка на видео",
+                validator=loader.validators.String()
+            )
+        )
+        self._me = None
+
+    async def client_ready(self, client, db):
+        self.client = client
+        self.db = db
+        self._me = await client.get_me()
+
+    @loader.command()
+    async def svideo(self, m):
+        """Реплай на сообщение"""
+        reply = await m.get_reply_message()
+        if not reply:
+            try:
+                await m.edit("Ответьте на сообщение")
+            except:
+                pass
+            return
+        
+        try:
+            await m.edit("Обработка...")
+        except:
+            pass
+        
+        try:
+            screenshot_path = await self._create_quote_screenshot(reply)
+            if not screenshot_path:
+                try:
+                    await m.edit("Не удалось создать скриншот")
+                except:
+                    pass
+                return
+            
+            try:
+                await m.edit("Скачиваю видео...")
+            except:
+                pass
+            
+            video_path = await self._download_video()
+            if not video_path:
+                try:
+                    os.remove(screenshot_path)
+                except:
+                    pass
+                try:
+                    await m.edit("Не удалось скачать видео")
+                except:
+                    pass
+                return
+            
+            try:
+                await m.edit("Обрабатываю...")
+            except:
+                pass
+            
+            result_path = await self._combine_screenshot_video(screenshot_path, video_path)
+            
+            if result_path:
+                try:
+                    await m.edit("Отправляю...")
+                except:
+                    pass
+                    
+                try:
+                    await m.client.send_file(
+                        m.chat_id,
+                        result_path,
+                        caption="Готово"
+                    )
+                except Exception as e:
+                    print(f"Error sending: {e}")
+                    return
+                
+                try:
+                    os.remove(screenshot_path)
+                    os.remove(video_path)
+                    os.remove(result_path)
+                except:
+                    pass
+                
+                try:
+                    await m.delete()
+                except:
+                    pass
+            else:
+                try:
+                    await m.edit("Ошибка обработки")
+                except:
+                    pass
+                
+        except Exception as e:
+            print(f"Error: {e}")
+            import traceback
+            traceback.print_exc()
+
+    async def _create_quote_screenshot(self, message):
+        """Создание скриншота через API"""
+        try:
+            msg_data = await self._prepare_message_data(message)
+            if not msg_data:
+                return None
+            
+            payload = {
+                "backgroundColor": "#162330",
+                "width": 512,
+                "height": 768,
+                "scale": 2,
+                "emojiBrand": "apple",
+                "messages": [msg_data],
+                "format": "png",
+                "type": "quote"
+            }
+            
+            response = requests.post(
+                "https://kok.gay/gayotes/generate.png",
+                json=payload,
+                timeout=30
+            )
+            
+            if response.status_code != 200:
+                print(f"API error: {response.status_code}")
+                return None
+            
+            screenshot_path = "message_screenshot.png"
+            with open(screenshot_path, "wb") as f:
+                f.write(response.content)
+            
+            return screenshot_path if os.path.exists(screenshot_path) else None
+            
+        except Exception as e:
+            print(f"Error creating screenshot: {e}")
+            import traceback
+            traceback.print_exc()
+            return None
+
+    async def _prepare_message_data(self, message):
+        """Подготовка данных сообщения"""
+        try:
+            user = message.sender
+            sender_name = "Unknown"
+            
+            if message.fwd_from:
+                if message.fwd_from.from_id:
+                    pid = message.fwd_from.from_id
+                    uid = pid.channel_id if isinstance(pid, types.PeerChannel) else pid.user_id
+                    try:
+                        user = await self.client.get_entity(uid)
+                    except:
+                        user = message.sender
+                elif message.fwd_from.from_name:
+                    sender_name = message.fwd_from.from_name
+            
+            if user:
+                sender_name = telethon.utils.get_display_name(user)
+            
+            name_parts = sender_name.split()
+            first_name = name_parts[0] if name_parts else ""
+            last_name = " ".join(name_parts[1:]) if len(name_parts) > 1 else ""
+            
+            avatar_base64 = None
+            if user and hasattr(user, 'id'):
+                try:
+                    avatar_bytes = await self.client.download_profile_photo(user.id, bytes)
+                    if avatar_bytes:
+                        avatar_base64 = f"data:image/jpeg;base64,{base64.b64encode(avatar_bytes).decode()}"
+                except:
+                    pass
+            
+            text = message.raw_text or ""
+            
+            media_desc = ""
+            if message.photo:
+                media_desc = "📷 Фото"
+            elif message.sticker:
+                media_desc = f"{message.file.emoji} Стикер"
+            elif message.video_note:
+                media_desc = "📹 Видеосообщение"
+            elif message.video:
+                media_desc = "📹 Видео"
+            elif message.gif:
+                media_desc = "🖼 GIF"
+            elif message.voice:
+                duration = message.voice.attributes[0].duration if message.voice.attributes else 0
+                media_desc = f"🎵 Голосовое сообщение: {duration // 60:02d}:{duration % 60:02d}"
+            elif message.audio:
+                if message.audio.attributes:
+                    attr = message.audio.attributes[0]
+                    media_desc = f"🎧 Музыка: {attr.duration // 60:02d}:{attr.duration % 60:02d}"
+            elif message.file:
+                media_desc = f"💾 Файл: {message.file.name}"
+            
+            if media_desc and text:
+                text = f"{text}\n\n{media_desc}"
+            elif media_desc:
+                text = media_desc
+            
+            msg_data = {
+                "from": {
+                    "id": user.id if user else 0,
+                    "first_name": getattr(user, "first_name", "") or first_name,
+                    "last_name": getattr(user, "last_name", "") or last_name,
+                    "username": getattr(user, "username", None),
+                    "name": sender_name
+                },
+                "text": text,
+                "entities": [],
+                "avatar": True
+            }
+            
+            if avatar_base64:
+                msg_data["from"]["photo"] = {"url": avatar_base64}
+            else:
+                msg_data["from"]["photo"] = {}
+            
+            if user and hasattr(user, 'emoji_status'):
+                es = getattr(user, 'emoji_status', None)
+                if getattr(es, 'document_id', None):
+                    msg_data["from"]["emoji_status"] = str(es.document_id)
+            
+            return msg_data
+            
+        except Exception as e:
+            print(f"Error preparing data: {e}")
+            import traceback
+            traceback.print_exc()
+            return None
+
+    async def _download_video(self):
+        """Скачивание видео"""
+        try:
+            video_url = self.config["video_url"]
+            
+            if "t.me" in video_url:
+                parts = video_url.split("/")
+                if len(parts) >= 2:
+                    channel = parts[-2]
+                    msg_id = int(parts[-1])
+                    
+                    message = await self.client.get_messages(channel, ids=msg_id)
+                    if message and message.media:
+                        video_path = await message.download_media()
+                        return video_path
+            
+            return None
+            
+        except Exception as e:
+            print(f"Error downloading: {e}")
+            return None
+
+    async def _combine_screenshot_video(self, screenshot_path, video_path):
+        """Объединение скриншота и видео"""
+        try:
+            output_path = "result.mp4"
+            
+            cmd = [
+                "ffmpeg",
+                "-i", video_path,
+                "-i", screenshot_path,
+                "-filter_complex", "[0:v][1:v]overlay=10:1",
+                "-c:a", "copy",
+                "-y",
+                output_path
+            ]
+            
+            result = subprocess.run(cmd, capture_output=True, text=True)
+            
+            if os.path.exists(output_path):
+                return output_path
+            else:
+                print(f"FFmpeg error: {result.stderr}")
+                return None
+                
+        except Exception as e:
+            print(f"Error combining: {e}")
+            return None
